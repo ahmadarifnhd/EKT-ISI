@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
-import { Download, FileDown, FileSpreadsheet, Loader2, RefreshCcw } from "lucide-react";
+import { Download, FileDown, FileSpreadsheet, Loader2, RefreshCcw, LogOut } from "lucide-react";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
-import html2canvas from "html2canvas";
+import autoTable from "jspdf-autotable";
 
 interface Peserta {
     id: string;
@@ -20,10 +20,50 @@ interface Peserta {
 }
 
 export default function AdminPage() {
+    const [isLoggedIn, setIsLoggedIn] = useState(false);
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+    const [loginError, setLoginError] = useState("");
+
     const [pesertaList, setPesertaList] = useState<Peserta[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
+    const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const tableRef = useRef<HTMLDivElement>(null);
+
+    // Cek status login dari session storage saat pertama dimuat
+    useEffect(() => {
+        const auth = sessionStorage.getItem("adminAuth");
+        if (auth === "true") {
+            setIsLoggedIn(true);
+        }
+    }, []);
+
+    // Fetch data hanya ketika sudah login
+    useEffect(() => {
+        if (isLoggedIn) {
+            fetchData();
+        }
+    }, [isLoggedIn]);
+
+    const handleLogin = (e: React.FormEvent) => {
+        e.preventDefault();
+        // Username dan Password statis untuk sekarang
+        if (username === "admin" && password === "admin123") {
+            setIsLoggedIn(true);
+            sessionStorage.setItem("adminAuth", "true");
+            setLoginError("");
+        } else {
+            setLoginError("Username atau password salah!");
+        }
+    };
+
+    const handleLogout = () => {
+        setIsLoggedIn(false);
+        sessionStorage.removeItem("adminAuth");
+        setUsername("");
+        setPassword("");
+        setPesertaList([]);
+    };
 
     const fetchData = async () => {
         setIsLoading(true);
@@ -53,53 +93,131 @@ export default function AdminPage() {
         }
     };
 
-    useEffect(() => {
-        fetchData();
-    }, []);
-
     const exportToExcel = () => {
         const worksheet = XLSX.utils.json_to_sheet(
-            pesertaList.map((p) => ({
-                Nama: p.nama,
+            pesertaList.map((p, index) => ({
+                "No.": index + 1,
+                "Nama Pendaftar": p.nama,
                 "L/P": p.jenisKelamin,
                 "Tempat Lahir": p.tempatLahir,
                 "Tanggal Lahir": new Date(p.tanggalLahir).toLocaleDateString("id-ID"),
-                Cabang: p.cabang,
-                Tingkatan: p.jenjangTingkatan,
-                Alamat: p.alamat || "-",
-                Telepon: p.telepon || "-",
-                Mendaftar: new Date(p.createdAt).toLocaleString("id-ID"),
+                "Cabang": p.cabang,
+                "Jenjang Tingkatan": p.jenjangTingkatan,
+                "Alamat Lengkap": p.alamat || "-",
+                "Telepon / WA": p.telepon || "-",
+                "Tgl Daftar": new Date(p.createdAt).toLocaleDateString("id-ID"),
+                "Waktu Daftar": new Date(p.createdAt).toLocaleTimeString("id-ID"),
             }))
         );
+
+        // Atur lebar otomatis tiap kolom (minimalist style)
+        const colWidths = [
+            { wch: 5 },   // No
+            { wch: 30 },  // Nama
+            { wch: 5 },   // L/P
+            { wch: 20 },  // Tempat Lahir
+            { wch: 15 },  // Tanggal Lahir
+            { wch: 25 },  // Cabang
+            { wch: 35 },  // Tingkatan
+            { wch: 40 },  // Alamat
+            { wch: 15 },  // Telepon
+            { wch: 15 },  // Tgl Daftar
+            { wch: 15 },  // Waktu Daftar
+        ];
+        worksheet["!cols"] = colWidths;
+
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, "Data Peserta");
         XLSX.writeFile(workbook, "Data_Peserta_EKT.xlsx");
     };
 
-    const exportToPDF = async () => {
-        if (!tableRef.current) return;
+    const exportToPDF = () => {
+        const doc = new jsPDF("l", "pt", "a4"); // Cetak mendatar (landscape)
 
-        // Temporarily adjust style for better PDF capture
-        const originalStyle = tableRef.current.style.width;
-        tableRef.current.style.width = "1200px"; // Force a wider width for capture
+        // Judul Dokumen
+        doc.setFontSize(16);
+        doc.setFont("helvetica", "bold");
+        doc.text("Data Rekap Pendaftaran Peserta EKT", 40, 40);
 
-        const canvas = await html2canvas(tableRef.current, {
-            scale: 2,
-            useCORS: true,
-            backgroundColor: "#1e293b",
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "normal");
+        doc.text(`Dicetak pada: ${new Date().toLocaleString("id-ID")}`, 40, 55);
+
+        // Data barisan dan atribut kolom tabel
+        const tableColumn = ["No", "Nama Lengkap", "L/P", "Tempat/Tgl Lahir", "Cabang Kota", "Jenjang Tingkatan", "Telepon/WA"];
+        const tableRows = pesertaList.map((p, index) => [
+            index + 1,
+            p.nama,
+            p.jenisKelamin,
+            `${p.tempatLahir}, ${new Date(p.tanggalLahir).toLocaleDateString("id-ID")}`,
+            p.cabang,
+            p.jenjangTingkatan,
+            p.telepon || "-"
+        ]);
+
+        autoTable(doc, {
+            head: [tableColumn],
+            body: tableRows,
+            startY: 70,
+            theme: "grid",
+            headStyles: { fillColor: [41, 128, 185], textColor: 255, fontStyle: "bold" },
+            alternateRowStyles: { fillColor: [240, 248, 255] },
+            styles: { fontSize: 9, cellPadding: 4, textColor: [44, 62, 80] },
+            margin: { top: 70, bottom: 40 },
         });
 
-        tableRef.current.style.width = originalStyle;
-
-        const imgData = canvas.toDataURL("image/png");
-        const pdf = new jsPDF("l", "mm", "a4");
-        const imgProps = pdf.getImageProperties(imgData);
-        const pdfWidth = pdf.internal.pageSize.getWidth();
-        const pdfHeight = (imgProps.height * pdfWidth) / imgProps.width;
-
-        pdf.addImage(imgData, "PNG", 0, 0, pdfWidth, pdfHeight);
-        pdf.save("Data_Peserta_EKT.pdf");
+        doc.save("Data_Peserta_EKT.pdf");
     };
+
+    if (!isLoggedIn) {
+        return (
+            <div className="flex items-center justify-center min-h-screen bg-[#0f172a] p-4 text-gray-200">
+                <div className="bg-[#1e293b] p-8 rounded-xl border border-gray-700 w-full max-w-md shadow-2xl">
+                    <div className="text-center mb-8">
+                        <h2 className="text-3xl font-bold text-white mb-2">Login Admin</h2>
+                        <p className="text-sm text-gray-400">Masuk untuk melihat data pendaftar</p>
+                    </div>
+
+                    {loginError && (
+                        <div className="bg-red-500/10 border border-red-500/50 text-red-500 p-3 rounded-lg mb-6 text-sm flex items-center justify-center">
+                            {loginError}
+                        </div>
+                    )}
+
+                    <form onSubmit={handleLogin} className="space-y-5">
+                        <div className="space-y-1">
+                            <label className="text-sm font-medium text-gray-300">Username</label>
+                            <input
+                                type="text"
+                                value={username}
+                                onChange={(e) => setUsername(e.target.value)}
+                                className="w-full bg-[#0f172a] border border-gray-600 rounded-lg px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                                placeholder="Masukkan username admin"
+                                required
+                            />
+                        </div>
+                        <div className="space-y-1">
+                            <label className="text-sm font-medium text-gray-300">Password</label>
+                            <input
+                                type="password"
+                                value={password}
+                                onChange={(e) => setPassword(e.target.value)}
+                                className="w-full bg-[#0f172a] border border-gray-600 rounded-lg px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                                placeholder="Masukkan password"
+                                required
+                            />
+                        </div>
+                        <button
+                            type="submit"
+                            className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-lg shadow-lg hover:shadow-blue-500/25 transition-all outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 focus:ring-offset-[#1e293b] mt-2"
+                        >
+                            Masuk ke Dashboard
+                        </button>
+                    </form>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="p-4 md:p-8 space-y-6 min-h-screen bg-[#0f172a] text-gray-200">
@@ -112,7 +230,7 @@ export default function AdminPage() {
                 <div className="flex flex-wrap gap-2">
                     <button
                         onClick={fetchData}
-                        className="p-2 rounded-lg bg-gray-800 hover:bg-gray-700 transition-colors border border-gray-700"
+                        className="flex items-center gap-2 p-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-white transition-colors border border-gray-700"
                         title="Refresh Data"
                     >
                         <RefreshCcw size={20} className={isLoading ? "animate-spin" : ""} />
@@ -132,6 +250,14 @@ export default function AdminPage() {
                     >
                         <FileDown size={20} />
                         <span>PDF</span>
+                    </button>
+
+                    <button
+                        onClick={handleLogout}
+                        className="flex items-center gap-2 ml-auto md:ml-4 bg-[#1e293b] hover:bg-gray-800 text-red-500 px-4 py-2 rounded-lg transition-colors border border-red-500/30 shadow-sm"
+                    >
+                        <LogOut size={20} />
+                        <span>Keluar</span>
                     </button>
                 </div>
             </div>
@@ -201,3 +327,4 @@ export default function AdminPage() {
         </div>
     );
 }
+
